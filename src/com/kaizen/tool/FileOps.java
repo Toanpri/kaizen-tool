@@ -32,7 +32,50 @@ public class FileOps {
     // Public async operations
     // ------------------------------------------------------------------
 
+    /**
+     * Tong so file can xu ly: nguon + ban cu o dich (khi ghi de).
+     * test11: cong ban cu vao total de thanh progress chay ca luc
+     * xoa ban cu — khong thi dialog ket o 0% suot luc xoa.
+     */
+    private static int countTotal(List<File> srcs, File dstDir, boolean overwrite) {
+        int total = countAll(srcs);
+        if (overwrite && dstDir != null) {
+            for (File src : srcs) {
+                if (src == null) continue;
+                File d = new File(dstDir, src.getName());
+                if (d.exists() && !samePath(src, d)) {
+                    total += countAll(java.util.Collections.singletonList(d));
+                }
+            }
+        }
+        return total;
+    }
+
+    /**
+     * Xoa ban cu o dich khi ghi de, co bao tien trinh (de dialog chay
+     * chu khong ket o 0%). Tra null neu ok, thong bao loi neu that bai.
+     */
+    private static String deleteDestForOverwrite(File src, File dstDir,
+                                                 Handler ui, OpCallback cb,
+                                                 int total, int[] done) {
+        File dst = new File(dstDir, src.getName());
+        if (samePath(src, dst)) return null; // dan tai cho: khong xoa
+        if (!dst.exists()) return null;
+        return deleteRecursiveWithProgress(dst, ui, cb, total, done);
+    }
+
     public static void copyFiles(final List<File> srcs, final File dstDir, final OpCallback cb) {
+        copyFiles(srcs, dstDir, false, cb);
+    }
+
+    /**
+     * test10 (bug dan ghi de 21/11): overwrite=true thi xoa ban cu o dich
+     * truoc khi sao chep — chay tren thread nen cua op nay, KHONG xoa
+     * tren UI thread (xoa folder lon tren UI thread lam UI dung hinh).
+     * overwrite=false giu hanh vi cu (resolveUnique -> ten " (1)").
+     */
+    public static void copyFiles(final List<File> srcs, final File dstDir,
+                                 final boolean overwrite, final OpCallback cb) {
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -50,7 +93,9 @@ public class FileOps {
                         postDone(ui, cb, false, "Không tạo được thư mục đích");
                         return;
                     }
-                    final int total = countAll(srcs);
+                    // test11: total gom ca ban cu o dich (khi ghi de) de
+                    // thanh progress chay ca luc xoa, khong ket o 0%.
+                    final int total = countTotal(srcs, dstDir, overwrite);
                     final int[] done = new int[1];
                     final String[] firstError = new String[1];
                     for (File src : srcs) {
@@ -58,7 +103,24 @@ public class FileOps {
                             firstError[0] = "Mục không tồn tại: " + (src != null ? src.getName() : "null");
                             break;
                         }
-                        File dst = resolveUnique(dstDir, src.getName());
+                        File dst;
+                        if (overwrite) {
+                            dst = new File(dstDir, src.getName());
+                            if (samePath(src, dst)) {
+                                // Dan ngay tai cho: da co san, bo qua
+                                // (tranh mo file len chinh no lam rong file).
+                                postProgress(ui, cb, ++done[0], total, src.getName());
+                                continue;
+                            }
+                            // Xoa ban cu co bao tien trinh (khong ket o 0%).
+                            String delErr = deleteDestForOverwrite(src, dstDir, ui, cb, total, done);
+                            if (delErr != null) {
+                                firstError[0] = delErr;
+                                break;
+                            }
+                        } else {
+                            dst = resolveUnique(dstDir, src.getName());
+                        }
                         // Guard: don't copy a folder into itself
                         if (src.isDirectory() && isInside(dst, src)) {
                             firstError[0] = "Không thể sao chép thư mục vào chính nó";
@@ -79,6 +141,17 @@ public class FileOps {
     }
 
     public static void moveFiles(final List<File> srcs, final File dstDir, final OpCallback cb) {
+        moveFiles(srcs, dstDir, false, cb);
+    }
+
+    /**
+     * test10 (bug dan ghi de 21/11): nhu copyFiles — overwrite=true thi
+     * xoa ban cu o dich truoc khi di chuyen, chay tren thread nen.
+     * Sua luon dem tien trinh o fast path: dem truoc khi renameTo
+     * (sau renameTo thi src khong con o cho cu, countAll tra 0).
+     */
+    public static void moveFiles(final List<File> srcs, final File dstDir,
+                                 final boolean overwrite, final OpCallback cb) {
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -96,7 +169,9 @@ public class FileOps {
                         postDone(ui, cb, false, "Không tạo được thư mục đích");
                         return;
                     }
-                    final int total = countAll(srcs);
+                    // test11: total gom ca ban cu o dich (khi ghi de) de
+                    // thanh progress chay ca luc xoa, khong ket o 0%.
+                    final int total = countTotal(srcs, dstDir, overwrite);
                     final int[] done = new int[1];
                     final String[] firstError = new String[1];
                     for (File src : srcs) {
@@ -104,7 +179,23 @@ public class FileOps {
                             firstError[0] = "Mục không tồn tại: " + (src != null ? src.getName() : "null");
                             break;
                         }
-                        File dst = resolveUnique(dstDir, src.getName());
+                        File dst;
+                        if (overwrite) {
+                            dst = new File(dstDir, src.getName());
+                            if (samePath(src, dst)) {
+                                // Di chuyen ngay tai cho: bo qua, tinh la xong.
+                                postProgress(ui, cb, ++done[0], total, src.getName());
+                                continue;
+                            }
+                            // Xoa ban cu co bao tien trinh (khong ket o 0%).
+                            String delErr = deleteDestForOverwrite(src, dstDir, ui, cb, total, done);
+                            if (delErr != null) {
+                                firstError[0] = delErr;
+                                break;
+                            }
+                        } else {
+                            dst = resolveUnique(dstDir, src.getName());
+                        }
                         if (dst.equals(src)) {
                             // moving to the same place: count as done
                             postProgress(ui, cb, ++done[0], total, src.getName());
@@ -114,7 +205,9 @@ public class FileOps {
                             firstError[0] = "Không thể di chuyển thư mục vào chính nó";
                             break;
                         }
-                        // Fast path: renameTo (same filesystem)
+                        // Fast path: renameTo (same filesystem).
+                        // Dem truoc khi rename (sau rename thi src het ton tai).
+                        int cntBefore = countAll(java.util.Collections.singletonList(src));
                         boolean renamed = src.renameTo(dst);
                         if (!renamed) {
                             // Slow path: copy then delete
@@ -126,8 +219,7 @@ public class FileOps {
                             deleteRecursive(src); // best effort cleanup
                         } else {
                             // renamed: count all items of the moved tree as done
-                            int cnt = countAll(java.util.Collections.singletonList(src));
-                            done[0] += cnt;
+                            done[0] += cntBefore;
                             postProgress(ui, cb, done[0], total, src.getName());
                         }
                     }
@@ -349,6 +441,15 @@ public class FileOps {
     private static boolean isInside(File child, File ancestor) {
         String a = ancestor.getAbsolutePath() + File.separator;
         return child.getAbsolutePath().startsWith(a);
+    }
+
+    /** True if a va b la cung mot duong dan (dan ngay tai cho). */
+    private static boolean samePath(File a, File b) {
+        try {
+            return a.getCanonicalPath().equals(b.getCanonicalPath());
+        } catch (Exception e) {
+            return a.getAbsolutePath().equals(b.getAbsolutePath());
+        }
     }
 
     private static void closeQuietly(java.io.Closeable c) {

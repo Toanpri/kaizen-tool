@@ -1617,11 +1617,55 @@ public class MainActivity extends Activity {
             rows.add(new ContextMenuDialog.Item("Đổi tên", R.drawable.ic_edit,
                     new ContextMenuDialog.OnAction() {
                         @Override public void run() {
+                            final String oldPath = item.file.getAbsolutePath();
+                            final boolean oldIsDir = item.isDir;
                             Dialogs.showRename(MainActivity.this, item.file,
                                     ShizukuFileHelper.needsShizuku(
                                             item.file.getAbsolutePath()),
-                                    new Runnable() {
-                                        @Override public void run() { loadDir(); }
+                                    new Dialogs.OnRenameDone() {
+                                        @Override public void onRenameStarted(File newFile) {
+                                            // test15/16: cap nhat LAC QUAN
+                                            // — ten doi ngay lap tuc, khong
+                                            // doi doi ten xong hay dia cap
+                                            // nhat. test16 chay ham nay sau
+                                            // 400ms (sau khi dialog dong) de
+                                            // khong chen vao animation/
+                                            // dismiss cua dialog (test15
+                                            // goi ngay trong nut Luu nen
+                                            // treo toi khi doi ten xong).
+                                            // Giu isDir cua muc cu (duong
+                                            // dan moi chua ton tai nen
+                                            // isDirectory() tra false sai).
+                                            if (newFile == null) return;
+                                            for (int i = 0; i < items.size(); i++) {
+                                                FileItem fi = items.get(i);
+                                                if (fi != null && fi.file != null
+                                                        && oldPath.equals(fi.file.getAbsolutePath())) {
+                                                    items.set(i, new FileItem(newFile, oldIsDir));
+                                                    break;
+                                                }
+                                            }
+                                            adapter.notifyDataSetChanged();
+                                        }
+                                        @Override public void onRenamed(File newFile) {
+                                            // test16: KHONG lam gi them.
+                                            // List da hien ten moi tu luc
+                                            // lac quan (onRenameStarted).
+                                            // Tuyet doi KHONG lam moi lai
+                                            // muc bang new FileItem() o day
+                                            // (test15 lam the — listFiles()
+                                            // tren folder lon chay tren UI
+                                            // thread sau khi doi ten xong
+                                            // nen crash) va KHONG goi
+                                            // loadDir() (dia cham cap nhat
+                                            // se ghi de mat ten moi).
+                                        }
+                                        @Override public void onRenameFailed() {
+                                            // Doi ten that bai: hoan tac
+                                            // cap nhat lac quan bang cach
+                                            // doc lai dia (ten cu van o do).
+                                            loadDir();
+                                        }
                                     });
                         }
                     }));
@@ -3236,6 +3280,20 @@ public class MainActivity extends Activity {
         final List<File> srcs = new ArrayList<File>(clipboard);
         final File dst = currentDir;
         final boolean cut = clipboardCut;
+        // test11 (bug 1): dan ngay tai cho (tat ca muc da o dich) thi
+        // khong co gi de dan — bao ro thay vi chay op roi chang doi gi
+        // (user tuong dan hong). Giu che do dan de anh sang cho khac dan.
+        boolean allSame = !srcs.isEmpty() && dst != null;
+        for (File s : srcs) {
+            if (s == null || !samePath(s, new File(dst, s.getName()))) {
+                allSame = false;
+                break;
+            }
+        }
+        if (allSame) {
+            toast("Các mục đã ở đúng thư mục này rồi — không cần dán");
+            return;
+        }
         String title = cut ? "Đang di chuyển..." : "Đang sao chép...";
         runOpWithProgress(title, cut ? "Đã di chuyển" : "Đã sao chép",
                 srcs.size(), new OpRunner() {
@@ -3246,18 +3304,16 @@ public class MainActivity extends Activity {
                         || ShizukuFileHelper.needsShizuku(dst.getAbsolutePath())) {
                     pasteViaShizuku(srcs, dst, cut, overwrite, cb);
                 } else {
-                    if (overwrite) {
-                        // User đã chọn "Có": xóa bản cũ ở đích trước để
-                        // FileOps không tự đổi tên (resolveUnique) nữa.
-                        for (File s : srcs) {
-                            File d = new File(dst, s.getName());
-                            if (d.exists() && !samePath(s, d)) deleteRecursive(d);
-                        }
-                    }
+                    // test10 (bug dan ghi de 21/11): KHONG xoa ban cu o
+                    // day nua — doan xoa truoc day chay tren UI thread
+                    // (runArchiveOp goi op.start dong bo), xoa folder
+                    // lon lam UI dung hinh o khuc xac nhan ghi de.
+                    // Gio truyen overwrite vao FileOps, no tu xoa ban
+                    // cu tren thread nen truoc khi sao chep/di chuyen.
                     if (cut) {
-                        FileOps.moveFiles(srcs, dst, cb);
+                        FileOps.moveFiles(srcs, dst, overwrite, cb);
                     } else {
-                        FileOps.copyFiles(srcs, dst, cb);
+                        FileOps.copyFiles(srcs, dst, overwrite, cb);
                     }
                 }
             }
@@ -3678,7 +3734,14 @@ public class MainActivity extends Activity {
                     if (overwrite) {
                         // User đã chọn ghi đè: xóa bản cũ ở đích trước,
                         // tránh cp/mv lồng thêm tầng vào thư mục có sẵn.
-                        ShizukuFileHelper.delete(dstFile);
+                        // test10 (bug dan ghi de 21/11): KIEM TRA ket qua
+                        // xoa — neu xoa that bai ma van cp -r thi cp se
+                        // long src vao trong dst cu (dst/src), file goc
+                        // van nguyen nen nhin nhu "dan ma khong doi gi".
+                        if (!ShizukuFileHelper.delete(dstFile)) {
+                            firstError = "Không xóa được bản cũ: " + src.getName();
+                            break;
+                        }
                     }
                     boolean ok = cut
                             ? ShizukuFileHelper.move(srcPath, dstFile)

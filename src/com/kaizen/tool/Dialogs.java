@@ -23,8 +23,25 @@ public class Dialogs {
     // Input dialogs: rename / new folder / new file
     // ------------------------------------------------------------------
 
+    /**
+     * Goi khi doi ten: onRenameStarted goi NGAY khi user bam Luu (truoc
+     * khi doi ten chay) de cap nhat list lac quan; onRenamed goi khi doi
+     * ten xong; onRenameFailed goi khi doi ten that bai (de hoan tac).
+     */
+    public interface OnRenameDone {
+        void onRenameStarted(File newFile);
+        void onRenamed(File newFile);
+        void onRenameFailed();
+    }
+
     public static void showRename(final Activity a, final File f, final Runnable onDone) {
-        showRename(a, f, false, onDone);
+        showRename(a, f, false, new OnRenameDone() {
+            @Override public void onRenameStarted(File newFile) {}
+            @Override public void onRenamed(File newFile) {
+                if (onDone != null) onDone.run();
+            }
+            @Override public void onRenameFailed() {}
+        });
     }
 
     // Pentest 26/10 (cung ho voi bug create m6): viaShizuku=true khi item
@@ -33,7 +50,7 @@ public class Dialogs {
     // FileOps.rename cung fail o do. Doi ten qua mv cua Shizuku.
     // Luu y: f.isFile() tra false voi path Shizuku (khong stat duoc)
     // nen phan chon ten se chon ca ten thay vi tru phan mo rong.
-    public static void showRename(final Activity a, final File f, final boolean viaShizuku, final Runnable onDone) {
+    public static void showRename(final Activity a, final File f, final boolean viaShizuku, final OnRenameDone onDone) {
         if (a == null || f == null) return;
         if (!viaShizuku && !f.exists()) return;
         final String current = f.getName();
@@ -47,32 +64,67 @@ public class Dialogs {
         // Sakuga: nut Luu/Huy bang SakugaButton (thay nut AlertDialog goc).
         // Luu that bai (ten sai / doi ten that bai) -> tra false de giu
         // dialog mo cho user sua lai (nut goc tu dong dong bat ke).
+        // test16 (bug doi ten 22/11): test15 cap nhat LAC QUAN ngay trong
+        // nut Luu (truoc khi dialog dong) lam UI treo toi khi doi ten xong
+        // roi crash sau do. Gio: khoi dong doi ten nen truoc, roi POST
+        // cap nhat lac quan sau 400ms (sau khi dialog dong o 320ms) de
+        // khong chen vao animation/dismiss cua dialog; onRenamed KHONG
+        // lam gi them (list da dung tu luc lac quan) de tranh I/O
+        // listFiles() tren UI thread sau khi doi ten xong.
         LinearLayout content = pad(a, input);
         final SakugaDialogs.Holder holder = SakugaDialogs.holder();
         SakugaDialogs.addButtonRow(a, content, holder,
                 new SakugaDialogs.Action("Lưu", true, new SakugaDialogs.OnAction() {
                     @Override public boolean run(AlertDialog dialog) {
-                        String newName = input.getText().toString().trim();
+                        final String newName = input.getText().toString().trim();
                         String err = validateName(newName);
                         if (err != null) {
                             Toast.makeText(a, err, Toast.LENGTH_SHORT).show();
                             return false;
                         }
-                        boolean ok;
-                        if (viaShizuku) {
-                            String parent = f.getParent();
-                            ok = parent != null && ShizukuFileHelper.move(
-                                    f.getAbsolutePath(),
-                                    new File(parent, newName).getAbsolutePath());
-                        } else {
-                            ok = FileOps.rename(f, newName);
+                        final File newFile = new File(f.getParent(), newName);
+                        final OnRenameDone done = onDone;
+                        // Doi ten that chay tren thread nen (doi ten folder
+                        // lon tren UI thread lam UI dung hinh). Khoi dong
+                        // truoc, cap nhat list lac quan sau.
+                        final boolean shizuku = viaShizuku;
+                        final File file = f;
+                        new Thread(new Runnable() {
+                            @Override public void run() {
+                                boolean ok;
+                                if (shizuku) {
+                                    String parent = file.getParent();
+                                    ok = parent != null && ShizukuFileHelper.move(
+                                            file.getAbsolutePath(),
+                                            newFile.getAbsolutePath());
+                                } else {
+                                    ok = FileOps.rename(file, newName);
+                                }
+                                final boolean success = ok;
+                                new Handler(Looper.getMainLooper()).post(new Runnable() {
+                                    @Override public void run() {
+                                        if (!success) {
+                                            Toast.makeText(a, "Đổi tên thất bại (có thể tên đã tồn tại)", Toast.LENGTH_SHORT).show();
+                                            if (done != null) done.onRenameFailed();
+                                            return;
+                                        }
+                                        if (done != null) done.onRenamed(newFile);
+                                    }
+                                });
+                            }
+                        }).start();
+                        // Cap nhat LAC QUAN sau 400ms — sau khi dialog dong
+                        // (320ms) — ten doi ngay lap tuc ma khong chen vao
+                        // animation/dismiss cua dialog (test15 chen vao day
+                        // nen treo toi khi doi ten xong).
+                        if (done != null) {
+                            new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+                                @Override public void run() {
+                                    done.onRenameStarted(newFile);
+                                }
+                            }, 400);
                         }
-                        if (!ok) {
-                            Toast.makeText(a, "Đổi tên thất bại (có thể tên đã tồn tại)", Toast.LENGTH_SHORT).show();
-                            return false;
-                        }
-                        if (onDone != null) onDone.run();
-                        return true;
+                        return true; // dong dialog ngay, doi ten chay nen
                     }
                 }),
                 new SakugaDialogs.Action("Hủy", false, null));

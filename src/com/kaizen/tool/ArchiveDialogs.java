@@ -1516,6 +1516,22 @@ public class ArchiveDialogs {
         // Ảnh theo theme Ram/Rem: nền popup + bé ngồi trên mép dialog
         ImageView dialogBg = (ImageView) dlg.findViewById(R.id.dialog_bg);
         if (dialogBg != null) dialogBg.setImageResource(CharacterTheme.popupBgRes(a));
+        // test9 (feedback Kazoi 21/11: dialog tien trinh mat bo tron 4 goc):
+        // tu v1.3-m2 anh nen doi sang anh Ram/Rem (popup_bg_ram.jpg /
+        // popup_bg_rem.png, hinh chu nhat, khong alpha) nen mat bo tron
+        // cua popup_bg_rounded.png goc. Cat khung chinh theo outline
+        // bo tron 24dp (giong CatPopup) de anh nen nao cung bo tron.
+        final android.view.View dialogFrame = dlg.findViewById(R.id.dialog_frame);
+        if (dialogFrame != null) {
+            final float cornerR = SakugaFx.dp(a, 24);
+            dialogFrame.setOutlineProvider(new android.view.ViewOutlineProvider() {
+                @Override public void getOutline(android.view.View v,
+                                                 android.graphics.Outline outline) {
+                    outline.setRoundRect(0, 0, v.getWidth(), v.getHeight(), cornerR);
+                }
+            });
+            dialogFrame.setClipToOutline(true);
+        }
         ImageView dialogChibi = (ImageView) dlg.findViewById(R.id.dialog_chibi);
         if (dialogChibi != null) dialogChibi.setImageResource(CharacterTheme.dialogChibiRes(a));
 
@@ -1689,7 +1705,17 @@ public class ArchiveDialogs {
                             Toast.makeText(a, "Lỗi: " + (error != null ? error : "không rõ"),
                                     Toast.LENGTH_LONG).show();
                         }
-                        if (onDone != null) onDone.run();
+                        // test10 (bug crash sau dan 21/11): hoan tat op
+                        // (loadDir/refresh) khong duoc lam crash app —
+                        // dan da xong that roi, chi la refresh sau dan.
+                        if (onDone != null) {
+                            try {
+                                onDone.run();
+                            } catch (Exception e) {
+                                android.util.Log.w("Kaizen",
+                                        "runArchiveOp onDone failed", e);
+                            }
+                        }
                     }
                 });
             }

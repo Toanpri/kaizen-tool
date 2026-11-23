@@ -24,8 +24,17 @@ public class FileItem {
     public String perms;
 
     public FileItem(File f) {
+        this(f, f.isDirectory());
+    }
+
+    /**
+     * test15 (doi ten lac quan): tao FileItem cho duong dan moi nhung giu
+     * isDir cua muc cu — duong dan moi chua ton tai luc cap nhat lac quan
+     * (truoc khi doi ten chay) nen f.isDirectory() tra false sai.
+     */
+    public FileItem(File f, boolean isDir) {
         this.file = f;
-        this.isDir = f.isDirectory();
+        this.isDir = isDir;
         this.name = f.getName();
         this.size = isDir ? 0 : f.length();
         this.lastModified = f.lastModified();

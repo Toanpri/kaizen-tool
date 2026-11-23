@@ -17,7 +17,9 @@
             android:layout_height="64dp" />
 
         <!-- Khung chính: ảnh nền Rem (centerCrop, không méo) + nội dung phủ lên -->
+        <!-- test9: id dialog_frame de bo tron 4 goc bang OutlineProvider -->
         <FrameLayout
+            android:id="@+id/dialog_frame"
             android:layout_width="match_parent"
             android:layout_height="wrap_content">
 
@@ -64,6 +66,7 @@
                     android:text=""
                     android:textColor="#9E9E9E"
                     android:textSize="12sp"
+                    android:minLines="2"
                     android:maxLines="2"
                     android:ellipsize="middle" />
 
